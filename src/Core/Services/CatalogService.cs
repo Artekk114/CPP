@@ -26,12 +26,42 @@ public sealed class CatalogService(ICatalogStore store)
 
     public void Receive(string id, int quantity)
     {
+        if (quantity < 0)
+            throw new ArgumentOutOfRangeException(nameof(quantity), "Кількість не може бути від'ємною.");
+
+        if (quantity == 0)
+            throw new DomainException("Кількість для оприбуткування не може бути 0.");
         var product = _store.GetById(id)
-            ?? throw new InvalidOperationException($"Немає запису з id={id}.");
+            ?? throw new DomainException($"Немає запису з id={id}.");
 
         product.RegisterArrival(quantity);
         _store.Update(product);
         OnChanged(product, CatalogChangeKind.Received, quantity);
+    }
+    public async Task<int> ImportAsync(
+    ICatalogImporter importer,
+    string path,
+    CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(importer);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        var items = await importer.LoadAsync(path, ct);
+        var added = 0;
+
+        foreach (var item in items)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (_store.GetById(item.Id) is not null)
+                continue;
+
+            _store.Add(item);
+            OnChanged(item, CatalogChangeKind.Added, item.Quantity);
+            added++;
+        }
+
+        return added;
     }
 
     public IReadOnlyList<Product> All() => _store.List();
