@@ -1,39 +1,41 @@
-# CrossApp
-Наскрізний проєкт з крос-платформного програмування.
+## Лабораторна робота №9 — Шляхи, JSON, конфігурація та секрети
 
-Предметна область: Замовлення. Сутності: Customer (клієнт), Product (товар), Order (замовлення), OrderLine (рядок замовлення).
-Призначення: оформлення замовлень і підрахунок сум.
+### Призначення та шляхи даних
+* Застосунок формує шляхи незалежно від поточного робочого каталогу через `AppContext.BaseDirectory`, `Path.Combine` та `Path.GetFullPath` (з автоматичним створенням каталогу через `Directory.CreateDirectory`).
+* За замовчуванням сховище каталогу складу зберігається у файлі `data/catalog.json` поруч із бінарним файлом збірки.
 
-## Запуск
-```bash
-dotnet build
+### Профілі та джерела конфігурації
+Конфігурація збирається через `Microsoft.Extensions.Configuration` у такому порядку пріоритету (від нижчого до вищого):
+1. `appsettings.json` (базові налаштування).
+2. `appsettings.{EnvironmentName}.json` (перевизначення для середовища, наприклад `appsettings.Development.json`).
+3. `dotnet user-secrets` (локальні секрети розробника, не потрапляють у Git).
+4. Змінні середовища з префіксом `CROSSAPP_` (та окрема змінна `CROSSAPP_DATA_PATH` для каталогу даних).
+5. Аргументи командного рядка (`--Ключ:Підключ=Значення`).
+
+### Ключі конфігурації та секретів
+
+| Ключ | Джерело / Приклад | Призначення |
+| :--- | :--- | :--- |
+| `EnvironmentName` | `appsettings.json`, `CROSSAPP_ENVIRONMENT` | Назва активного середовища (за замовчуванням `Development`) |
+| `Storage:DataPath` | `appsettings.json`, `CROSSAPP_DATA_PATH`, `CROSSAPP_Storage__DataPath` | Каталог зберігання даних (відносний до `AppContext.BaseDirectory` або абсолютний шлях) |
+| `Storage:FileName` | `appsettings.json`, `CROSSAPP_Storage__FileName`, `--Storage:FileName=...` | Назва JSON-файлу сховища (за замовчуванням `catalog.json`) |
+| `Integration:ApiKey` | `dotnet user-secrets` (`dotnet user-secrets set "Integration:ApiKey" "..."`) | Секретний ключ інтеграції; у виводі показується лише наявність і довжина |
+
+### Атомарний запис та формат JSON
+* `FileCatalogStore` записує дані спочатку у тимчасовий файл `<path>.tmp`, а потім переносить його у цільовий файл через `File.Move(tmpPath, _path, overwrite: true)`.
+* Серіалізація виконується у `camelCase` з відступами (`WriteIndented = true`) та `JavaScriptEncoder.UnsafeRelaxedJsonEscaping`, щоб кирилиця в JSON зберігалася читабельно без `\uXXXX`.
+
+### Приклади запуску
+
+**PowerShell:**
+```powershell
+# Базовий запуск з кореня репозиторію
 dotnet run --project src/Cli
 
-RID	          Режим	                 Розмір publish	              Потрібен runtime
-win-x64	  self-contained	          ~76.8 МБ	                       ні
-win-x64	  framework-dependent	      ~0.19 МБ	                    так (.NET 10)
-NET SDK 10.0, Windows 11 x6
-## Імпорт даних (Лабораторна 3)
+# Перевизначення каталогу даних через CROSSAPP_DATA_PATH
+$env:CROSSAPP_DATA_PATH = "C:\Temp\CrossAppTest"
+dotnet run --project src/Cli
+Remove-Item Env:CROSSAPP_DATA_PATH
 
-Програма підтримує автоматичне завантаження даних із файлів `.csv` та `.json`. 
-Якщо аргументи командного рядка не передані, за замовчуванням завантажується `data/sample.csv`.
-
-*Приклад CSV:*
-```csv
-type;id;name;price;note
-P;P-001;Ноутбук;25000.50;Акція
-W;W-001;Головний склад
-P;P-002;Мишка;800;
-* Товари (`P`): `P;ID;Назва;Ціна;[Примітка]` *(Примітка — необов'язкове поле)*
-* Склади (`W`): `W;ID;Назва`
-## Доменна модель (Лаб 4)
-
-Реалізовані інваріанти для сутності `Order`:
-*   **Ідентифікатор замовлення обов'язковий** (перевіряється в `Order.Create()`, генерує `ArgumentException`).
-*   **Неможливо додати рядок до підтвердженого замовлення** (перевіряється в `Order.AddLine()`, генерує `InvalidOperationException`).
-*   **Кількість товару в рядку має бути > 0** (перевіряється в `Order.AddLine()`, генерує `ArgumentOutOfRangeException`).
-*   **Ціна товару не може бути від'ємною** (перевіряється в `Order.AddLine()`, генерує `ArgumentOutOfRangeException`).
-*   **Неможливо підтвердити порожнє замовлення** (перевіряється в `Order.Confirm()`, генерує `InvalidOperationException`).
-
-LA07:
-Запит source.Where(p => p.Quantity < 10) у демонстрації відкладеного виконання не обчислюється в момент оголошення — він лише описує послідовність кроків фільтрації. Фактичне проходження колекції запускається під час виклику query.Count(), тому після додавання нового елемента в source другий query.Count() враховує свіжий стан списку й повертає більше значення. Натомість виклик query.ToList() матеріалізує результат у окремий список snapshot, тому подальше очищення source.Clear() уже не впливає на кількість елементів у знімку.
+# Перевизначення через аргумент командного рядка
+dotnet run --project src/Cli -- --Storage:FileName=custom_items.json

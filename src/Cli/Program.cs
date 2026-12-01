@@ -1,15 +1,44 @@
 ﻿using System;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using Core;
+using Core.Configuration;
 using Core.Import;
 using Core.Services;
 using Core.Storage;
+using Microsoft.Extensions.Configuration;
 
-// Приклад: ініціалізація service (з InMemoryCatalogStore або сховищем) та dataPath
-var store = new InMemoryCatalogStore();
+var envName = Environment.GetEnvironmentVariable("CROSSAPP_ENVIRONMENT") ?? "Development";
+
+var config = new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false)
+    .AddJsonFile($"appsettings.{envName}.json", optional: true)
+    .AddUserSecrets(Assembly.GetExecutingAssembly(), optional: true)
+    .AddEnvironmentVariables(prefix: "CROSSAPP_")
+    .AddCommandLine(args)
+    .Build();
+
+var options = config.Get<AppOptions>() ?? new AppOptions();
+var legacyDataPath = Environment.GetEnvironmentVariable("CROSSAPP_DATA_PATH");
+
+var storage = new StorageOptions
+{
+    DataPath = string.IsNullOrWhiteSpace(legacyDataPath) ? options.Storage.DataPath : legacyDataPath,
+    FileName = options.Storage.FileName
+};
+
+var dataPath = storage.ResolveFullPath(AppContext.BaseDirectory);
+var apiKey = config["Integration:ApiKey"];
+
+Console.WriteLine($"Файл даних: {dataPath}");
+Console.WriteLine(apiKey is null
+    ? "ApiKey: не заданий"
+    : $"ApiKey: присутній, довжина {apiKey.Length}");
+
+var store = new FileCatalogStore(dataPath);
 var service = new CatalogService(store);
-var dataPath = args.Length > 0 ? args[0] : Path.Combine("data", "sample.json");
 
 using var cts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
@@ -20,8 +49,16 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
-    var added = await service.ImportAsync(new JsonCatalogImporter(), dataPath, cts.Token);
-    Console.WriteLine($"Імпортовано записів: {added}");
+    var samplePath = Path.Combine(AppContext.BaseDirectory, "data", "catalog.json");
+    if (File.Exists(samplePath))
+    {
+        var added = await service.ImportAsync(new JsonCatalogImporter(), samplePath, cts.Token);
+        Console.WriteLine($"Імпортовано записів: {added}");
+    }
+    else
+    {
+        Console.WriteLine("Файл sample.json не знайдено — імпорт пропущено.");
+    }
 }
 catch (OperationCanceledException)
 {
